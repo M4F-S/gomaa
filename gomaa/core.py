@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from .embedder import Embedder
 from .security import AdmissionControl
-from .stores import create_store
+from .stores import create_store, redact_dsn
 from .stores.base import MemoryStore
 from .vault import VaultManager
 from .consolidation import ConsolidationEngine
@@ -86,7 +86,7 @@ class UnifiedMemorySystem:
         self.shared_dsn = shared_dsn or os.environ.get("MEMORY_SHARED_DSN")
         self.shared_db: Optional[MemoryStore] = create_store(self.shared_dsn) if self.shared_dsn else None
         if self.shared_db:
-            logger.info(f"UnifiedMemorySystem: Connected to shared fleet memory at {self.shared_dsn}")
+            logger.info(f"UnifiedMemorySystem: Connected to shared fleet memory at {redact_dsn(self.shared_dsn)}")
 
         # Biological sleep consolidation engine & prospective memory
         self.consolidation_engine = ConsolidationEngine(self.db, self.vault, self.embedder, shared_db=self.shared_db)
@@ -403,6 +403,7 @@ class UnifiedMemorySystem:
                 status="active",
                 salience=0.8,
                 embedding=emb,
+                embedder_id=getattr(self.embedder, "embedder_id", None),
                 vault_path="shared",
                 wing=wing,
                 room=room,
@@ -510,7 +511,10 @@ class UnifiedMemorySystem:
                         for p in raw_pbs
                     ]
                 else:
-                    shared_results = self.shared_db.hybrid_search(query, emb, top_k, scope=scope)
+                    shared_results = self.shared_db.hybrid_search(
+                        query, emb, top_k, scope=scope,
+                        embedder_id=getattr(self.embedder, "embedder_id", None),
+                    )
                 for r in shared_results:
                     r["source_store"] = "shared"
             except Exception as e:

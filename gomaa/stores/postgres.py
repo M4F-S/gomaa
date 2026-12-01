@@ -641,13 +641,19 @@ class PgVectorStore(MemoryStore):
                 if embedder_id:
                     # Compare MODEL identity, not the transport tag: the same weights ran
                     # locally (st:) or behind the embed service (remote:) produce comparable
-                    # vectors. hash-v1 is SHA-256 noise and never matches a real model.
-                    # NULL provenance stays visible (pre-column rows).
-                    where += (
-                        " AND (embedder_id IS NULL OR (embedder_id NOT LIKE 'hash%%'"
-                        " AND lower(regexp_replace(split_part(embedder_id, ':', 2), '^.*/', '')) = %s))"
-                    )
-                    where_params.append(normalise_model_id(embedder_id))
+                    # vectors. hash-v1 only matches itself (never NULL or real models).
+                    if embedder_id.strip().lower().startswith("hash"):
+                        where += " AND lower(embedder_id) = %s"
+                        where_params.append(embedder_id.strip().lower())
+                    else:
+                        where += (
+                            " AND (embedder_id IS NULL OR (embedder_id NOT LIKE 'hash%%'"
+                            " AND lower(regexp_replace("
+                            "CASE WHEN position(':' in embedder_id) > 0 "
+                            "THEN split_part(embedder_id, ':', 2) ELSE embedder_id END, "
+                            "'^.*/', '')) = %s))"
+                        )
+                        where_params.append(normalise_model_id(embedder_id))
 
                 scope_clause, scope_params = self._scope_clause(scope)
                 if scope_clause:
@@ -838,13 +844,14 @@ class PgVectorStore(MemoryStore):
         scope: Optional[Dict] = None,
         restart_prob: float = 0.15,
         embedder_id: Optional[str] = None,
+        touch: bool = True,
     ) -> List[Dict[str, Any]]:
         """
         HippoRAG 2 Personalized PageRank associative search.
         Seeds nodes from dense vector similarity, diffusing activation across graph topology.
         """
         seeds = self.search_semantic(
-            query_embedding, top_k=5, scope=scope, embedder_id=embedder_id
+            query_embedding, top_k=5, scope=scope, embedder_id=embedder_id, touch=touch
         )
         if not seeds:
             return []
@@ -919,7 +926,9 @@ class PgVectorStore(MemoryStore):
             query_embedding, top_k=top_k * 2, scope=scope, embedder_id=embedder_id, touch=touch
         )
         keyword = self.search_keyword(query, top_k=top_k * 2, scope=scope, touch=touch)
-        ppr_results = self.search_associative_ppr(query_embedding, top_k=top_k * 2, scope=scope)
+        ppr_results = self.search_associative_ppr(
+            query_embedding, top_k=top_k * 2, scope=scope, embedder_id=embedder_id, touch=touch
+        )
 
         scores: Dict[int, Dict] = {}
 

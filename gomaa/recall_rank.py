@@ -21,7 +21,7 @@ Design rules (all measured, see the project notes):
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 RRF_K = 60
@@ -211,7 +211,13 @@ def hybrid(
     if include_shared and shared_db is not None:
         try:
             shared = shared_db.search_semantic(query_embedding, wide, None, scope=None,
-                                               embedder_id=embedder_id)
+                                               embedder_id=embedder_id, touch=False)
+        except TypeError:
+            try:
+                shared = shared_db.search_semantic(query_embedding, wide, None, scope=None,
+                                                   embedder_id=embedder_id)
+            except Exception:
+                shared = []
         except Exception:
             shared = []
 

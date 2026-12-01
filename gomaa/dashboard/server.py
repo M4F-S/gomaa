@@ -3,9 +3,11 @@ Gomaa Embedded Web Dashboard HTTP Server.
 Zero external dependencies - uses Python standard library http.server.
 """
 
+import hmac
 import json
 import logging
 import os
+import secrets
 import threading
 import urllib.parse
 import webbrowser
@@ -16,31 +18,130 @@ from gomaa.core import UnifiedMemorySystem
 
 logger = logging.getLogger("gomaa-dashboard")
 
+MAX_POST_BYTES = 1024 * 1024  # 1 MiB
+_LOOPBACK_BIND_HOSTS = {"127.0.0.1", "localhost", "::1"}
+_LOOPBACK_HOST_HEADERS = {"127.0.0.1", "localhost", "[::1]", "::1"}
+
+
+def _parse_host_header(raw_host: str) -> tuple[str, Optional[int]]:
+    """Split a Host header into (hostname_lower, port_or_None)."""
+    host = (raw_host or "").strip().lower()
+    if not host:
+        return "", None
+    if host.startswith("["):
+        end = host.find("]")
+        if end == -1:
+            return "", None
+        name = host[: end + 1]
+        rest = host[end + 1 :]
+        if rest.startswith(":"):
+            try:
+                return name, int(rest[1:])
+            except ValueError:
+                return "", None
+        return (name, None) if not rest else ("", None)
+    if ":" in host:
+        name, _, port_s = host.rpartition(":")
+        try:
+            return name, int(port_s)
+        except ValueError:
+            return "", None
+    return host, None
+
 
 class DashboardRequestHandler(BaseHTTPRequestHandler):
     memory: Optional[UnifiedMemorySystem] = None
     static_dir: str = os.path.join(os.path.dirname(__file__), "static")
+    csrf_token: str = secrets.token_urlsafe(32)
+
+    def _allowed_origin(self) -> Optional[str]:
+        configured = (os.environ.get("GOMAA_DASHBOARD_ORIGIN") or "").strip().rstrip("/")
+        if not configured:
+            return None
+        origin = (self.headers.get("Origin") or "").strip().rstrip("/")
+        if origin and origin == configured:
+            return configured
+        return None
+
+    def _same_loopback_origins(self) -> set[str]:
+        port = self.server.server_address[1]
+        return {
+            f"http://127.0.0.1:{port}",
+            f"http://localhost:{port}",
+            f"http://[::1]:{port}",
+        }
+
+    def _host_ok(self) -> bool:
+        """Reject DNS-rebinding Host headers when bound to loopback (CWE-350)."""
+        bound_host = str(self.server.server_address[0]).lower()
+        bound_port = int(self.server.server_address[1])
+        raw_host = self.headers.get("Host") or ""
+        name, port = _parse_host_header(raw_host)
+        if not name:
+            self._send_json({"error": "invalid Host header"}, status=400)
+            return False
+        if bound_host in _LOOPBACK_BIND_HOSTS:
+            if name not in _LOOPBACK_HOST_HEADERS or (port is not None and port != bound_port):
+                self._send_json({"error": "forbidden host"}, status=403)
+                return False
+        return True
+
+    def _csrf_ok(self, *, require_csrf_header: bool = False) -> bool:
+        """Block cross-site browser requests (GHSA-39ch-prg6-mj25 / CWE-352)."""
+        origin = (self.headers.get("Origin") or "").strip().rstrip("/")
+        sec_fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        sec_fetch_mode = (self.headers.get("Sec-Fetch-Mode") or "").strip().lower()
+        allowed_cors = self._allowed_origin()
+
+        if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
+            if not (allowed_cors and os.environ.get("GOMAA_DASHBOARD_TOKEN")):
+                self._send_json({"error": "cross-site request blocked"}, status=403)
+                return False
+
+        if origin:
+            valid_origins = self._same_loopback_origins()
+            if allowed_cors:
+                valid_origins.add(allowed_cors)
+            if origin not in valid_origins:
+                self._send_json({"error": "forbidden origin"}, status=403)
+                return False
+
+        is_browser = bool(origin or sec_fetch_site or sec_fetch_mode)
+        if require_csrf_header and is_browser and not os.environ.get("GOMAA_DASHBOARD_TOKEN"):
+            supplied_csrf = (self.headers.get("X-Gomaa-CSRF") or "").strip()
+            expected_csrf = getattr(self.server, "csrf_token", self.csrf_token)
+            if not supplied_csrf or not hmac.compare_digest(supplied_csrf, expected_csrf):
+                self._send_json({"error": "missing or invalid CSRF token"}, status=403)
+                return False
+        return True
 
     def _send_json(self, data: dict, status: int = 200):
         body = json.dumps(data, default=str).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        if os.environ.get("GOMAA_DASHBOARD_ORIGIN"):
-            self.send_header("Access-Control-Allow-Origin", os.environ["GOMAA_DASHBOARD_ORIGIN"])
+        allowed_origin = self._allowed_origin()
+        if allowed_origin:
+            self.send_header("Access-Control-Allow-Origin", allowed_origin)
             self.send_header("Vary", "Origin")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Gomaa-CSRF")
         self.end_headers()
         self.wfile.write(body)
 
     def do_OPTIONS(self):
-        self.send_response(200)
-        if os.environ.get("GOMAA_DASHBOARD_ORIGIN"):
-            self.send_header("Access-Control-Allow-Origin", os.environ["GOMAA_DASHBOARD_ORIGIN"])
-            self.send_header("Vary", "Origin")
+        if not self._host_ok():
+            return
+        allowed_origin = self._allowed_origin()
+        if not allowed_origin:
+            self.send_response(403)
+            self.end_headers()
+            return
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", allowed_origin)
+        self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Gomaa-CSRF")
         self.end_headers()
 
     def do_HEAD(self):
@@ -48,19 +149,18 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
     def _auth_ok(self) -> bool:
         """Optional bearer auth. With GOMAA_DASHBOARD_TOKEN unset the dashboard
-        stays open — appropriate only when it is bound to loopback."""
+        stays open on loopback, protected by Host, Origin, Content-Type, and CSRF checks."""
         token = os.environ.get("GOMAA_DASHBOARD_TOKEN")
         if not token:
             return True
         supplied = (self.headers.get("Authorization") or "").replace("Bearer ", "").strip()
-        import hmac
         if hmac.compare_digest(supplied, token):
             return True
         self._send_json({"error": "unauthorized"}, status=401)
         return False
 
     def do_GET(self):
-        if not self._auth_ok():
+        if not self._host_ok() or not self._auth_ok():
             return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
@@ -68,8 +168,13 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         if path in ["/", "/dashboard", "/index.html"]:
             html_file = os.path.join(self.static_dir, "index.html")
             if os.path.exists(html_file):
-                with open(html_file, "rb") as f:
-                    content = f.read()
+                with open(html_file, "r", encoding="utf-8") as f:
+                    html_text = f.read()
+                csrf = getattr(self.server, "csrf_token", self.csrf_token)
+                meta_tag = f'  <meta name="gomaa-csrf" content="{csrf}" />\n</head>'
+                if "</head>" in html_text:
+                    html_text = html_text.replace("</head>", meta_tag, 1)
+                content = html_text.encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(content)))
@@ -79,6 +184,9 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             else:
                 self.send_error(404, "Dashboard HTML not found")
                 return
+
+        if not self._csrf_ok(require_csrf_header=False):
+            return
 
         if path == "/api/stats":
             stats = self.memory.stats() if self.memory else {}
@@ -157,17 +265,33 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         self.send_error(404, "Endpoint not found")
 
     def do_POST(self):
-        if not self._auth_ok():
+        if not self._host_ok() or not self._auth_ok() or not self._csrf_ok(require_csrf_header=True):
             return
+        content_type = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json":
+            self._send_json({"error": "Content-Type must be application/json"}, status=415)
+            return
+
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
-        length = int(self.headers.get("Content-Length", 0))
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            self._send_json({"error": "Invalid Content-Length"}, status=400)
+            return
+        if length < 0 or length > MAX_POST_BYTES:
+            self._send_json({"error": "Payload too large"}, status=413)
+            return
         body_bytes = self.rfile.read(length) if length > 0 else b"{}"
 
         try:
             payload = json.loads(body_bytes.decode("utf-8")) if body_bytes else {}
         except Exception:
-            payload = {}
+            self._send_json({"error": "Invalid JSON payload"}, status=400)
+            return
+        if not isinstance(payload, dict):
+            self._send_json({"error": "JSON payload must be an object"}, status=400)
+            return
 
         if path == "/api/search":
             query = payload.get("query", "")
@@ -261,6 +385,7 @@ def create_dashboard_server(
     _refuse_open_bind(host)
     DashboardRequestHandler.memory = memory or UnifiedMemorySystem()
     server = HTTPServer((host, port), DashboardRequestHandler)
+    server.csrf_token = secrets.token_urlsafe(32)
     return server
 
 
@@ -274,6 +399,7 @@ def run_dashboard(
     mem = memory or UnifiedMemorySystem()
     DashboardRequestHandler.memory = mem
     server = HTTPServer((host, port), DashboardRequestHandler)
+    server.csrf_token = secrets.token_urlsafe(32)
 
     url = f"http://{host}:{port}/dashboard"
     print("=" * 65)

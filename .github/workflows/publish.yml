@@ -8,6 +8,7 @@ jobs:
   pypi-publish:
     name: Build and publish to PyPI
     runs-on: ubuntu-latest
+    environment: pypi
     permissions:
       id-token: write
     steps:
@@ -23,9 +24,18 @@ jobs:
         python -m pip install --upgrade pip
         pip install build twine
 
-    - name: Build wheel and sdist
+    - name: Verify release tag matches package version
+      run: |
+        python -c '
+        import os, gomaa
+        tag = os.environ.get("GITHUB_REF_NAME", "").lstrip("v")
+        assert tag == gomaa.__version__, f"Tag {tag!r} != gomaa.__version__ {gomaa.__version__!r}"
+        '
+
+    - name: Build and validate wheel and sdist
       run: |
         python -m build
+        twine check dist/*
 
     - name: Publish package distributions to PyPI
       uses: pypa/gh-action-pypi-publish@release/v1

@@ -1,6 +1,7 @@
 """Store backends with auto-detection."""
 
 import os
+import re
 import logging
 from typing import Optional
 
@@ -10,7 +11,16 @@ from gomaa.stores.sqlite import SQLiteStore
 
 logger = logging.getLogger("unified-memory")
 
-__all__ = ["MemoryStore", "PgVectorStore", "SQLiteStore", "create_store"]
+__all__ = ["MemoryStore", "PgVectorStore", "SQLiteStore", "create_store", "redact_dsn"]
+
+
+def redact_dsn(dsn: Optional[str]) -> str:
+    """Mask passwords in PostgreSQL URI and libpq key=value DSNs before logging."""
+    if not dsn:
+        return ""
+    masked = re.sub(r"((?:postgresql|postgres)(?:\+\w+)?://[^:/@\s]+:)[^@\s]+(@)", r"\1***\2", str(dsn))
+    masked = re.sub(r"(?i)(password\s*=\s*)('[^']*'|\"[^\"]*\"|\S+)", r"\1***", masked)
+    return masked
 
 
 def create_store(dsn: Optional[str] = None) -> MemoryStore:
@@ -41,7 +51,7 @@ def create_store(dsn: Optional[str] = None) -> MemoryStore:
 
         try:
             store = PgVectorStore(dsn)
-            logger.info(f"Using PostgreSQL store: {dsn}")
+            logger.info(f"Using PostgreSQL store: {redact_dsn(dsn)}")
             return store
         except Exception as e:
             if require_pg:

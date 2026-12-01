@@ -36,6 +36,12 @@ def normalise_model_id(value: Optional[str]) -> str:
 
 
 def same_encoder(a: Optional[str], b: Optional[str]) -> bool:
-    """True when two tags name the same model (``None`` means unknown, not equal)."""
+    """True when two tags name the same model (``None`` means unknown, not equal).
+
+    ``hash-v1`` matches only itself (lightweight/offline fallback mode), never a real model.
+    """
+    ta, tb = (a or "").strip().lower(), (b or "").strip().lower()
+    if ta.startswith("hash") or tb.startswith("hash"):
+        return bool(ta) and ta == tb
     left, right = normalise_model_id(a), normalise_model_id(b)
     return bool(left) and left == right

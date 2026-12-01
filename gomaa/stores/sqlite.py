@@ -598,9 +598,14 @@ class SQLiteStore(MemoryStore):
             scored = []
             for row in rows:
                 if embedder_id:
-                    # Model identity, not transport (see gomaa.provenance); NULL stays visible.
+                    # Model identity, not transport (see gomaa.provenance).
+                    # Real models keep NULL provenance visible; hash fallback only matches hash rows
+                    # so a transient remote-embedder outage never scores hash noise against legacy vectors.
                     row_eid = row["embedder_id"] if "embedder_id" in row.keys() else None
-                    if row_eid is not None and not same_encoder(embedder_id, row_eid):
+                    if embedder_id.strip().lower().startswith("hash"):
+                        if not same_encoder(embedder_id, row_eid):
+                            continue
+                    elif row_eid is not None and not same_encoder(embedder_id, row_eid):
                         continue
                 tags = json.loads(row["tags"]) if row["tags"] else []
                 if filters and filters.get("tags"):
@@ -802,13 +807,14 @@ class SQLiteStore(MemoryStore):
         scope: Optional[Dict] = None,
         restart_prob: float = 0.15,
         embedder_id: Optional[str] = None,
+        touch: bool = True,
     ) -> List[Dict[str, Any]]:
         """
         HippoRAG 2 Personalized PageRank associative search.
         Seeds nodes from dense vector similarity, diffusing activation across graph topology.
         """
         seeds = self.search_semantic(
-            query_embedding, top_k=5, scope=scope, embedder_id=embedder_id
+            query_embedding, top_k=5, scope=scope, embedder_id=embedder_id, touch=touch
         )
         if not seeds:
             return []
@@ -880,7 +886,9 @@ class SQLiteStore(MemoryStore):
             query_embedding, top_k=top_k * 2, scope=scope, embedder_id=embedder_id, touch=touch
         )
         keyword = self.search_keyword(query, top_k=top_k * 2, scope=scope, touch=touch)
-        ppr_results = self.search_associative_ppr(query_embedding, top_k=top_k * 2, scope=scope)
+        ppr_results = self.search_associative_ppr(
+            query_embedding, top_k=top_k * 2, scope=scope, embedder_id=embedder_id, touch=touch
+        )
 
         scores: Dict[str, Dict] = {}
 

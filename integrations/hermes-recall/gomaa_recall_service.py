@@ -55,7 +55,8 @@ os.environ.setdefault("MEMORY_REQUIRE_POSTGRES", "true")
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 
-sys.path.insert(0, "/opt/data/gomaa-live")
+if os.path.isdir("/opt/data/gomaa-live"):
+    sys.path.insert(0, "/opt/data/gomaa-live")
 from gomaa.core import UnifiedMemorySystem  # noqa: E402
 from gomaa import recall_rank  # noqa: E402
 
@@ -67,18 +68,26 @@ EMB_CACHE_MAX = 256
 
 
 def _embed(query: str):
-    """Memoised query embedding: the encoder is the whole latency budget on a busy host."""
+    """Memoised query embedding returning (vector, embedder_id).
+
+    Never caches transient hash-v1 fallback vectors when a remote encoder is configured.
+    """
     key = query.strip().lower()
     if key in EMB_CACHE:
         return EMB_CACHE[key]
     vec = MEM.embedder.embed_query(query)
-    if len(EMB_CACHE) >= EMB_CACHE_MAX:
-        EMB_CACHE.clear()
-    EMB_CACHE[key] = vec
-    return vec
+    eid = getattr(MEM.embedder, "embedder_id", None)
+    if not (eid == "hash-v1" and getattr(MEM.embedder, "embed_url", None)):
+        if len(EMB_CACHE) >= EMB_CACHE_MAX:
+            EMB_CACHE.clear()
+        EMB_CACHE[key] = (vec, eid)
+    return vec, eid
 
 
 def _log_query(query, titles, latency_ms, chars, client):
+    # Suppress healthy watchdog probes (~97% of historical log volume); log only on failure or slowness.
+    if client == "watchdog" and titles and latency_ms <= 1000.0:
+        return
     try:
         os.makedirs(os.path.dirname(SERVICE_LOG), exist_ok=True)
         with open(SERVICE_LOG, "a", encoding="utf-8") as f:
@@ -137,8 +146,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(query) < 3:
                 self._send(200, {"ok": True, "block": "", "titles": [], "took_ms": 0.0})
                 return
-            emb = _embed(query)
-            eid = getattr(MEM.embedder, "embedder_id", None)
+            emb, eid = _embed(query)
             with LOCK:
                 rows = recall_rank.hybrid(MEM.db, MEM.shared_db, query, emb,
                                           top_k=top_k, include_shared=include_shared,

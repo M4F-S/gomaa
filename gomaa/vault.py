@@ -224,6 +224,33 @@ class VaultManager:
     def _extract_wiki_links(self, text: str) -> List[str]:
         return self.extract_wiki_links(text)
 
-    def list_notes(self) -> List[Path]:
-        """List all markdown files recursively in the vault."""
-        return list(self.vault_path.rglob("*.md"))
+    DEFAULT_SYNC_EXCLUDES = frozenset({
+        "Sessions",
+        "30-Sessions",
+        "Extracted",
+        "Analysis",
+        ".git",
+        ".obsidian",
+        ".trash",
+    })
+
+    def list_notes(self, exclude_dirs: Optional[List[str]] = None) -> List[Path]:
+        """List markdown files recursively in the vault, skipping raw archive/system folders."""
+        env_excludes = os.environ.get("MEMORY_SYNC_EXCLUDE_DIRS")
+        if exclude_dirs is not None:
+            excluded = {d.strip() for d in exclude_dirs if d and d.strip()}
+        elif env_excludes is not None:
+            excluded = {d.strip() for d in env_excludes.split(",") if d.strip()}
+        else:
+            excluded = set(self.DEFAULT_SYNC_EXCLUDES)
+
+        results: List[Path] = []
+        for path in self.vault_path.rglob("*.md"):
+            try:
+                rel_parts = path.relative_to(self.vault_path).parts[:-1]
+            except ValueError:
+                rel_parts = ()
+            if any(part in excluded for part in rel_parts):
+                continue
+            results.append(path)
+        return results

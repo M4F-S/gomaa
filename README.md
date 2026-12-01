@@ -54,8 +54,8 @@ curl -fsSL https://raw.githubusercontent.com/M4F-S/gomaa/main/install.sh | bash
 #### B. Manual Pip Install
 
 ```bash
-# 1. Install lightweight core
-pip install gomaa
+# 1. Install lightweight core directly from GitHub
+pip install "gomaa @ git+https://github.com/M4F-S/gomaa.git"
 
 # 2. Initialize local memory vault (~/.gomaa/vault)
 gomaa init
@@ -120,7 +120,7 @@ docker compose up -d
 
 ```bash
 # 1. Install Gomaa with all production extras (pgvector, fastembed, server, gdrive)
-pip install "gomaa[all]"
+pip install "gomaa[all] @ git+https://github.com/M4F-S/gomaa.git"
 
 # 2. Configure your PostgreSQL connection strings
 export MEMORY_DB_DSN="postgresql://gomaa:gomaa_secure_password@localhost:15432/gomaa"

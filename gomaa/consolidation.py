@@ -129,6 +129,7 @@ class ConsolidationEngine:
                             tags=["crystallized", "sws_replay"],
                             salience=0.8,
                             embedding=emb,
+                            embedder_id=getattr(self.embedder, "embedder_id", None) if emb else None,
                             vault_path=vault_path_str,
                             wing="general",
                             room="crystallized",

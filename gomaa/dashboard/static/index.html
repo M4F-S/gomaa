@@ -421,6 +421,13 @@
     }
   }
 
+  function postHeaders() {
+    const headers = {'Content-Type': 'application/json'};
+    const meta = document.querySelector('meta[name="gomaa-csrf"]');
+    if (meta && meta.content) headers['X-Gomaa-CSRF'] = meta.content;
+    return headers;
+  }
+
   async function executeSearch() {
     const query = document.getElementById('searchQuery').value;
     const mode = document.getElementById('searchMode').value;
@@ -428,7 +435,7 @@
     out.textContent = "Querying memory...";
     const res = await fetch('/api/search', {
       method: 'POST',
-      headers: {'Content-Type': 'application/json'},
+      headers: postHeaders(),
       body: JSON.stringify({query, mode, top_k: 5})
     });
     const data = await res.json();
@@ -442,7 +449,7 @@
     out.textContent = "Assembling context...";
     const res = await fetch('/api/assemble-context', {
       method: 'POST',
-      headers: {'Content-Type': 'application/json'},
+      headers: postHeaders(),
       body: JSON.stringify({query, max_tokens})
     });
     const data = await res.json();
@@ -455,7 +462,7 @@
     if (!title || !content) return alert("Please enter title and content");
     await fetch('/api/remember', {
       method: 'POST',
-      headers: {'Content-Type': 'application/json'},
+      headers: postHeaders(),
       body: JSON.stringify({title, content, salience: 0.8, tags: ["manual", "dashboard"]})
     });
     document.getElementById('newTitle').value = '';

@@ -123,7 +123,8 @@ exec(open(\"${DEPLOY_DIR}/scripts/fleet_e2e_diagnostic.py\").read())
             docker cp ${DEPLOY_DIR} \$c:${DEPLOY_DIR}
             docker exec \$c chown -R hermes:hermes ${DEPLOY_DIR}
             docker exec \$c /opt/data/mcp-servers/venv/bin/pip uninstall -y mnemosyne mnemosyne-memory >/dev/null 2>&1 || true
-            docker exec \$c /opt/data/mcp-servers/venv/bin/pip install --no-deps -e ${DEPLOY_DIR} -q
+            docker exec \$c /opt/data/mcp-servers/venv/bin/pip install --no-deps --force-reinstall ${DEPLOY_DIR} -q
+            docker exec \$c rm -rf ${DEPLOY_DIR}
         done"
         echo "Sync & container installation complete!"
         ;;

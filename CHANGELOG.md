@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.9] - 2026-12-01
+
+### Security
+- **Dashboard CSRF & DNS Rebinding Hardening (`GHSA-39ch-prg6-mj25`)**: `gomaa/dashboard/server.py` now validates `Host` headers against loopback bindings, requires `Content-Type: application/json` (`415` otherwise) and strict JSON objects (`400` otherwise) on `POST`, enforces `Origin`/`Sec-Fetch-Site` checks, and injects a per-process `X-Gomaa-CSRF` meta token for browser UI requests.
+- **DSN Password Redaction**: Added `redact_dsn()` in `gomaa/stores/__init__.py` and applied it in `create_store()` and `UnifiedMemorySystem.__init__()` so PostgreSQL credentials are never written to logs.
+- **PyPI Supply-Chain Guard (`GHSA-mmw6-fvcv-5rxg`)**: Updated `README.md` and `gomaa/embed_service.py` to reference the canonical GitHub repository URL while PyPI publishing is configured; hardened `.github/workflows/publish.yml` with `environment: pypi`, tag/version parity verification, and `twine check`.
+
+### Fixed
+- **CI Unit Tests & Ruff Lint**: Removed unused `datetime.date` import in `gomaa/recall_rank.py`; aligned `same_encoder("hash-v1", "hash-v1")` with `provenance.py`'s docstring while ensuring `hash-v1` queries never match `NULL` legacy vectors on SQLite or PostgreSQL; fixed `split_part` in `PgVectorStore.search_semantic` for colon-less model IDs.
+- **Provenance & Read-Only Propagation**: Passed `embedder_id` in `publish_shared()`, `ConsolidationEngine._phase_sws_crystallize()`, `shared_db.hybrid_search()`, and `search_associative_ppr()`; threaded `touch=False` through `hybrid_search()` → `search_associative_ppr()` and `shared_db.search_semantic()`.
+- **Recall `EMB_CACHE` Poisoning & Watchdog Log Bloat**: `RecallService._embed()` and `integrations/hermes-recall/gomaa_recall_service.py` now cache `(vector, embedder_id)` tuples and skip caching transient `hash-v1` fallback vectors when `embed_url` is configured; healthy `watchdog` probes no longer bloat `gomaa-recall.jsonl`.
+- **Embedding Service Performance**: Disabled `tqdm` progress bars (`show_progress_bar=False`) and added startup model warm-up in `gomaa/embed_service.py`.
+- **Vault Sync Raw-Archive Exclusion**: `VaultManager.list_notes()` excludes raw transcript archive folders (`Sessions`, `30-Sessions`, `Extracted`, `Analysis`, `.git`, `.obsidian`) by default (overridable via `MEMORY_SYNC_EXCLUDE_DIRS`).
+
 ## [4.0.6] - 2026-11-20
 
 ### Fixed

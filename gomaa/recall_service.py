@@ -121,10 +121,13 @@ class RecallService:
         if key in self._emb_cache:
             return self._emb_cache[key]
         vector = self.memory.embedder.embed_query(query)
-        if len(self._emb_cache) >= EMB_CACHE_MAX:
-            self._emb_cache.clear()
-        self._emb_cache[key] = vector
-        return vector
+        eid = getattr(self.memory.embedder, "embedder_id", None)
+        # Never cache transient hash-v1 fallback vectors when a remote encoder is configured.
+        if not (eid == "hash-v1" and getattr(self.memory.embedder, "embed_url", None)):
+            if len(self._emb_cache) >= EMB_CACHE_MAX:
+                self._emb_cache.clear()
+            self._emb_cache[key] = (vector, eid)
+        return vector, eid
 
     def _log(self, query: str, titles: List[str], took_ms: float, chars: int) -> None:
         if not self.log_path:
@@ -153,18 +156,32 @@ class RecallService:
             return {"ok": True, "block": "", "titles": [], "count": 0, "took_ms": 0.0}
 
         wide = max(top_k * 3, 12)
-        embedding = self._embed(query)
-        embedder_id = getattr(self.memory.embedder, "embedder_id", None)
+        embedding, embedder_id = self._embed(query)
 
-        semantic = self.memory.db.search_semantic(
-            embedding, wide, None, scope=None, embedder_id=embedder_id)
-        keyword = self.memory.db.search_keyword(query, wide, scope=None)
+        try:
+            semantic = self.memory.db.search_semantic(
+                embedding, wide, None, scope=None, embedder_id=embedder_id, touch=False
+            )
+            keyword = self.memory.db.search_keyword(query, wide, scope=None, touch=False)
+        except TypeError:
+            semantic = self.memory.db.search_semantic(
+                embedding, wide, None, scope=None, embedder_id=embedder_id
+            )
+            keyword = self.memory.db.search_keyword(query, wide, scope=None)
         shared_rows: Sequence[Dict[str, Any]] = ()
         if shared and getattr(self.memory, "shared_db", None) is not None:
             try:
                 shared_rows = self.memory.shared_db.search_semantic(
-                    embedding, wide, None, scope=None, embedder_id=embedder_id)
-            except Exception as exc:                      # pragma: no cover - store specific
+                    embedding, wide, None, scope=None, embedder_id=embedder_id, touch=False
+                )
+            except TypeError:
+                try:
+                    shared_rows = self.memory.shared_db.search_semantic(
+                        embedding, wide, None, scope=None, embedder_id=embedder_id
+                    )
+                except Exception as exc:                      # pragma: no cover - store specific
+                    logger.warning("shared search failed: %s", exc)
+            except Exception as exc:                          # pragma: no cover - store specific
                 logger.warning("shared search failed: %s", exc)
 
         with self._lock:

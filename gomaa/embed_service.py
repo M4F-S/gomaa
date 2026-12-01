@@ -42,14 +42,16 @@ def create_app(model_name: str = "sentence-transformers/all-MiniLM-L6-v2") -> "F
     if FastAPI is None or SentenceTransformer is None:
         raise ImportError(
             "FastAPI and sentence-transformers are required to run the embedding service. "
-            "Install with: pip install 'gomaa-memory[embed-service]'"
+            "Install with: pip install 'gomaa[embed-service] @ git+https://github.com/M4F-S/gomaa.git'"
         )
 
     logger.info(f"Loading embedding model: {model_name}...")
     model = SentenceTransformer(model_name)
+    # Warm up model once at startup so the first live request doesn't pay cold-init latency.
+    model.encode(["warmup"], show_progress_bar=False, normalize_embeddings=True)
     logger.info(f"Embedding model {model_name} loaded successfully (dim={model.get_sentence_embedding_dimension()}).")
 
-    app = FastAPI(title="Gomaa Embedding Service", version="3.5.0")
+    app = FastAPI(title="Gomaa Embedding Service", version="4.0.9")
 
     @app.get("/health")
     def health():
@@ -58,7 +60,7 @@ def create_app(model_name: str = "sentence-transformers/all-MiniLM-L6-v2") -> "F
             "model": model_name,
             "dim": model.get_sentence_embedding_dimension(),
             "service": "gomaa-embed-service",
-            "version": "3.5.0",
+            "version": "4.0.9",
         }
 
     @app.post("/embed", response_model=EmbedResponse)
@@ -66,7 +68,7 @@ def create_app(model_name: str = "sentence-transformers/all-MiniLM-L6-v2") -> "F
         if not req.texts:
             return EmbedResponse(embeddings=[], model=model_name, dim=model.get_sentence_embedding_dimension())
         try:
-            embs = model.encode(req.texts, normalize_embeddings=True).tolist()
+            embs = model.encode(req.texts, show_progress_bar=False, normalize_embeddings=True).tolist()
             return EmbedResponse(
                 embeddings=embs,
                 model=model_name,
