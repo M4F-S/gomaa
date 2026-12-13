@@ -200,3 +200,57 @@ def test_probe_notes_are_never_returned():
     real = _row("Gomaa rename verification")
     rows = rank_rows([probe], [probe, real], query="round-trip probe", top_k=2)
     assert [r["title"] for r in rows] == ["Gomaa rename verification"]
+
+
+# -- a stale current-state note must not win every question -------------------
+
+def test_stale_current_state_tag_does_not_beat_a_fresh_topical_note():
+    """The control is the same note *without* the tag: only the tag may change the outcome."""
+    now = datetime(2026, 12, 12, tzinfo=timezone.utc)
+
+    def build(with_tag):
+        tags = ["gomaa", "live-state", "status", "fleet"] + (["current-state"] if with_tag else [])
+        stale = dict(_row("Fleet state 2026-11-22", wing="projects", room="gomaa",
+                          content="fleet is on 4.0.8, five agents",
+                          created=datetime(2026, 11, 22, tzinfo=timezone.utc)), tags=tags)
+        fresh = dict(_row("Verification stack", wing="moh", room="verification",
+                          content="how a change is verified before shipping",
+                          created=datetime(2026, 12, 10, tzinfo=timezone.utc)), tags=["rule"])
+        return stale, fresh
+
+    stale, fresh = build(False)
+    untagged = rank_rows([stale, fresh], [stale, fresh], query="how do we verify a change",
+                         top_k=2, now=now)
+    assert untagged[0]["title"] == "Verification stack"      # control: no tag, fresh wins
+
+    stale, fresh = build(True)
+    tagged = rank_rows([stale, fresh], [stale, fresh], query="how do we verify a change",
+                       top_k=2, now=now)
+    assert tagged[0]["title"] == "Verification stack"        # the tag must not change that
+
+
+def test_fresh_current_state_note_keeps_its_bonus():
+    """A state note written today is the current fact and must still win its own question."""
+    now = datetime(2026, 12, 12, tzinfo=timezone.utc)
+    fresh_state = dict(_row("Fleet state 2026-12-12", wing="projects", room="gomaa",
+                            content="fleet is on 4.0.10",
+                            created=datetime(2026, 12, 12, tzinfo=timezone.utc)),
+                       tags=["gomaa", "current-state"])
+    other = dict(_row("Unrelated policy", wing="moh", room="verification",
+                      content="some standing rule text",
+                      created=datetime(2026, 12, 12, tzinfo=timezone.utc)), tags=["rule"])
+    rows = rank_rows([fresh_state], [other], query="what is the current state of the fleet",
+                     top_k=2, now=now)
+    assert rows[0]["title"] == "Fleet state 2026-12-12"
+
+
+# -- the per-turn budget must fit three real notes ----------------------------
+
+def test_three_realistic_notes_fit_a_1500_char_budget():
+    """Title + scope + a 320-char body is ~400 chars, so three notes must fit 1500."""
+    rows = [_row(f"Note {i} " + "t" * 45, wing="moh", room="verification",
+                 content="b" * 400) for i in range(3)]
+    block = format_block(rows, budget_chars=1500)      # service helper returns the block string
+    assert block.count("\n- ") + 1 == 3
+    assert len(block) <= 1500
+    assert len(block) > 700        # it does not fit in today's budget: that is the defect

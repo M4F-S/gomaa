@@ -29,6 +29,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 LAUNCHER = "/opt/data/mcp-servers/obsidian_memory_mcp.py"
 SERVICE_LOG = "/opt/data/logs/gomaa-recall.jsonl"
 HOST, PORT = "127.0.0.1", 8790
+#: Request defaults. The per-turn provider sends its own values; these apply to any other caller
+#: (watchdog, probes) and must match gomaa.recall_service's defaults — a drift test guards that.
+DEFAULT_TOP_K = 6
+DEFAULT_BUDGET = 1500
 
 logging.basicConfig(stream=sys.stderr, level=logging.INFO,
                     format="%(asctime)s [%(levelname)s] gomaa-recall: %(message)s")
@@ -139,8 +143,8 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
             req = json.loads(self.rfile.read(length) or b"{}")
             query = (req.get("query") or "").strip()
-            top_k = max(1, min(int(req.get("top_k", 5)), 12))
-            budget = max(80, min(int(req.get("budget_chars", 1200)), 4000))
+            top_k = max(1, min(int(req.get("top_k", DEFAULT_TOP_K)), 12))
+            budget = max(80, min(int(req.get("budget_chars", DEFAULT_BUDGET)), 4000))
             include_shared = bool(req.get("include_shared", False))
             client = str(req.get("client") or "unknown")[:24]
             if len(query) < 3:

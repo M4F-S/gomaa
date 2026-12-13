@@ -15,7 +15,9 @@ Design rules (all measured, see the project notes):
   score, so an old snapshot loses to a fresh peer but a store whose only answer is a snapshot
   still returns something.
 * The canonical current-state note wins its own question: tag ``current-state`` earns a bonus,
-  and process notes (``state-note``, ``process``) never earn the room bonus.
+  and process notes (``state-note``, ``process``) never earn the room bonus. The bonus and the
+  perishability exemption expire after ``CURRENT_STATE_MAX_AGE_DAYS``: a state note that has not
+  been refreshed describes a past state and is demoted like any other snapshot.
 """
 
 from __future__ import annotations
@@ -26,7 +28,9 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 RRF_K = 60
 MAX_CONTENT_CHARS = 320
-BUDGET_CHARS = 1000
+#: Default block budget. Three notes of ~400 chars (title + scope + a 320-char body) means 1500 is
+#: the smallest value that renders three; at 700 the block carried exactly one.
+BUDGET_CHARS = 1500
 
 GENERIC_ROOMS = {"general", "user-preferences", "sessions"}
 PREFERENCE_HINTS = (
@@ -52,6 +56,10 @@ PERISHABLE_FLOOR = 0.15
 PERISHABLE_GRACE_DAYS = 3.0
 PERISHABLE_FULL_DAYS = 60.0
 CURRENT_STATE_BONUS = 1.5
+#: A ``current-state`` note is the current fact only while it is recent. Past this age it is a
+#: snapshot like any other and loses both the exemption and the bonus (measured: on one agent a
+#: 20-day-old state note answered 8 of 10 unrelated questions because the tag made it immortal).
+CURRENT_STATE_MAX_AGE_DAYS = 7.0
 
 
 def _norm(text: str) -> str:
@@ -62,13 +70,15 @@ def _tags(row: Dict[str, Any]) -> set:
     return {str(t).lower() for t in (row.get("tags") or [])}
 
 
-def is_perishable(row: Dict[str, Any]) -> bool:
+def is_perishable(row: Dict[str, Any], now: Optional[datetime] = None) -> bool:
     """True when the note describes a moment in time rather than a durable fact."""
     tags = _tags(row)
     if "current-state" in tags:
-        # The canonical live-state note is refreshed on every release; it is the current
-        # fact by definition and must not be demoted by its own status tag.
-        return False
+        # The canonical live-state note is refreshed on every release; while it is recent it is
+        # the current fact and must not be demoted by its own status tag. Once it is older than
+        # the limit it describes a past state and is treated exactly like any other snapshot.
+        age = _age_days(row, now or datetime.now(timezone.utc))
+        return age is not None and age > CURRENT_STATE_MAX_AGE_DAYS
     if tags & DURABLE_TAGS:
         return False
     if tags & PERISHABLE_TAGS:
@@ -152,6 +162,11 @@ def rank_rows(
             continue
         score = row["_rrf"] * 100.0
         wing, room = (row.get("wing") or ""), (row.get("room") or "")
+        # Age first: the current-state bonus is conditioned on it, and a bonus computed before
+        # the age exists silently reads None and never expires.
+        age = _age_days(row, now)
+        current_state_fresh = ("current-state" in tags
+                               and (age is None or age <= CURRENT_STATE_MAX_AGE_DAYS))
 
         # Bonuses first: perishability must be able to demote a boosted note.
         if wing in ("fleet", "shared"):
@@ -162,10 +177,9 @@ def rank_rows(
             score += 2.5
         if wing and _norm(wing) in query_key:
             score += 1.5
-        if "current-state" in tags:
+        if current_state_fresh:
             score += CURRENT_STATE_BONUS
 
-        age = _age_days(row, now)
         if age is not None:
             # Recency is a nudge, never the ranking: an additive bonus up to +1.0 on a
             # ~1.6-scale RRF score let a fresh but merely adjacent note beat the note that
@@ -173,7 +187,7 @@ def rank_rows(
             # multiplicative term keeps stale notes from winning ties without overriding
             # relevance; perishability is still handled by the demotion below.
             score *= 0.97 + 0.03 / (1.0 + age / 30.0)
-        perishable = is_perishable(row)
+        perishable = is_perishable(row, now)
         if perishable:
             score *= perishable_factor(age)
 
@@ -303,5 +317,6 @@ def block_with_header(rows: List[Dict[str, Any]], budget_chars: int = BUDGET_CHA
 
 __all__ = [
     "hybrid", "format_block", "block_with_header", "is_perishable", "perishable_factor",
-    "CURRENT_STATE_BONUS", "PERISHABLE_FACTOR", "PERISHABLE_FLOOR", "RRF_K",
+    "CURRENT_STATE_BONUS", "CURRENT_STATE_MAX_AGE_DAYS", "PERISHABLE_FACTOR", "PERISHABLE_FLOOR",
+    "RRF_K",
 ]

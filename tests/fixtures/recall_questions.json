@@ -1,0 +1,16 @@
+{
+  "note": "Frozen bench set for per-turn recall. Paraphrases of real questions; never the note titles. Changing this file invalidates every comparison made with it.",
+  "created": "2026-12-12",
+  "questions": [
+    "what is the current state of the project and what is still pending",
+    "which servers or hosts do we run and where do they live",
+    "how do we verify a change before shipping it",
+    "what did we decide about the memory system version",
+    "what are the standing goals for the client work",
+    "which tools are installed on this machine and what is missing",
+    "what was the last incident and what did we learn from it",
+    "how do backups run and where do they go",
+    "who owns which part of the fleet work",
+    "what is the login and credential setup for the services"
+  ]
+}

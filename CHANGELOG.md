@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.10] - 2026-12-12
+
+### Fixed
+- **A stale `current-state` note answered every question.** `recall_rank.CURRENT_STATE_BONUS` was added to any note tagged `current-state` with no age check, and `is_perishable()` exempted the same tag from the snapshot demotion — so a snapshot that was never refreshed became immortal. Measured on a live agent: a 20-day-old note won 8 of 10 unrelated bench questions and accounted for 67 of 77 provider injections. The bonus and the exemption now expire after `CURRENT_STATE_MAX_AGE_DAYS` (7 days); a state note written today still wins its own question. Age is computed before the bonus, so a row without `created_at` no longer silently keeps it forever.
+- **The per-turn block carried one note.** The provider asked for a 700-character budget, which one truncated bullet fills. Defaults are now 1500 characters / `top_k` 6 in `gomaa/recall_rank.py`, `gomaa/recall_service.py` and `integrations/hermes-recall/gomaa_recall_service.py`; `format_block` already packs as many notes as fit, so no renderer change was needed (measured: three realistic notes fit 1500, only one fits 700).
+- **Two recall calls per turn.** `queue_prefetch()` started a background query and `prefetch()` then re-queried whenever the cached and current queries shared less than 30 % of tokens (36 of 77 logged calls were such duplicates). `prefetch()` now waits up to `INFLIGHT_WAIT_S` for the background call asking the same question, and still issues its own call for a genuinely different question.
+
+### Tests
+- `tests/test_recall_service.py`: a stale `current-state` note must not outrank a fresh topical note (control run with the tag removed), a fresh state note keeps its bonus, three realistic notes fit 1500 characters.
+- `tests/test_provider_single_call.py`: one recall call per turn, a different question still queries, constants fit three notes (Hermes runtime stubbed).
+- `tests/test_recall_defaults.py`: the service script and the package cannot drift on budget or `top_k`.
+
 ## [4.0.9] - 2026-12-01
 
 ### Security

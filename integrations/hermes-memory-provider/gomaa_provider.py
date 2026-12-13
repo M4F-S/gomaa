@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
 from typing import Any, Dict, List, Optional, Set
 
@@ -33,12 +34,15 @@ from agent.memory_provider import MemoryProvider, RecallStatus, spawn_context_th
 logger = logging.getLogger(__name__)
 
 DEFAULT_URL = "http://127.0.0.1:8790"
-TOP_K = 3
-BUDGET_CHARS = 700
+TOP_K = 5
+BUDGET_CHARS = 1500
 CACHE_TTL_S = 900.0
 LIVE_TIMEOUT = (0.3, 2.5)    # blocking prefetch: the turn waits
 BACKGROUND_TIMEOUT = (0.3, 5.0)   # queue_prefetch: nobody is waiting
-MAX_BLOCK_CHARS = 1200
+MAX_BLOCK_CHARS = 1700
+#: How long prefetch waits for the background call that is already asking the same question.
+#: Waiting beats asking twice: at 700 chars a duplicate query cost 36 of 77 logged calls.
+INFLIGHT_WAIT_S = 2.0
 # Host-generated turn text: a process notice or a system note is not a question.
 HOST_TEXT_PREFIXES = ("[important:", "[system note:", "[system:")
 
@@ -92,6 +96,7 @@ class GomaaMemoryProvider(MemoryProvider):
         self._agent_context = "primary"
         self._cache: Dict[str, Dict[str, Any]] = {}
         self._injected: Dict[str, Set[str]] = {}
+        self._inflight: Dict[str, Dict[str, Any]] = {}
         self._last_count = 0
         self._last_label = ""
 
@@ -154,15 +159,30 @@ class GomaaMemoryProvider(MemoryProvider):
         if self._skip(query):
             return
         provider = self
+        done = threading.Event()
+        self._inflight[sid] = {"query": query, "event": done}
 
         def _run() -> None:
-            res = provider._call(query, timeout=BACKGROUND_TIMEOUT)
-            if res is not None:
-                provider._cache[sid] = {"query": query, "block": res.get("block") or "",
-                                        "titles": res.get("titles") or [], "ts": time.time()}
+            try:
+                res = provider._call(query, timeout=BACKGROUND_TIMEOUT)
+                if res is not None:
+                    provider._cache[sid] = {"query": query, "block": res.get("block") or "",
+                                            "titles": res.get("titles") or [], "ts": time.time()}
+            finally:
+                done.set()
+                current = provider._inflight.get(sid)
+                if current is not None and current.get("event") is done:
+                    provider._inflight.pop(sid, None)
 
         thread = spawn_context_thread(_run, name="gomaa-queue-prefetch")
         thread.start()
+
+    def _await_inflight(self, sid: str, query: str) -> None:
+        """Wait for a background call already asking this exact question instead of asking again."""
+        pending = self._inflight.get(sid)
+        if pending is None or pending.get("query") != query:
+            return
+        pending["event"].wait(INFLIGHT_WAIT_S)
 
     def prefetch(self, query: str, *, session_id: str = "") -> str:
         sid = session_id or self._session_id
@@ -176,6 +196,11 @@ class GomaaMemoryProvider(MemoryProvider):
             overlap = _tokens(query) & _tokens(cached.get("query", ""))
             union = _tokens(query) | _tokens(cached.get("query", ""))
             if union and len(overlap) / len(union) >= 0.30:
+                block, titles = cached["block"], list(cached.get("titles") or [])
+        if not block:
+            self._await_inflight(sid, query)
+            cached = self._cache.get(sid)
+            if cached and cached.get("block") and cached.get("query") == query:
                 block, titles = cached["block"], list(cached.get("titles") or [])
         if not block:
             res = self._call(query)

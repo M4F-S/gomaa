@@ -94,7 +94,7 @@ def rank_rows(
     )
 
 
-def format_block(rows: Sequence[Dict[str, Any]], budget_chars: int = 1000,
+def format_block(rows: Sequence[Dict[str, Any]], budget_chars: int = 1500,
                  max_content_chars: int = MAX_CONTENT_CHARS) -> str:
     """Render rows via :mod:`gomaa.recall_rank`; returns the bullet block (no header)."""
     block, _titles = recall_rank.format_block(list(rows), budget_chars)
@@ -104,7 +104,7 @@ def format_block(rows: Sequence[Dict[str, Any]], budget_chars: int = 1000,
 class RecallService:
     """Thin read-only layer over :class:`gomaa.core.UnifiedMemorySystem`."""
 
-    def __init__(self, memory: Any, *, top_k: int = 4, budget_chars: int = 1000,
+    def __init__(self, memory: Any, *, top_k: int = 6, budget_chars: int = 1500,
                  include_shared: bool = False, log_path: Optional[str] = None) -> None:
         self.memory = memory
         self.top_k = top_k
@@ -269,8 +269,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Read-only Gomaa recall HTTP service")
     parser.add_argument("--host", default=os.environ.get("GOMAA_RECALL_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("GOMAA_RECALL_PORT", "8790")))
-    parser.add_argument("--top-k", type=int, default=int(os.environ.get("GOMAA_RECALL_TOP_K", "4")))
-    parser.add_argument("--budget-chars", type=int, default=int(os.environ.get("GOMAA_RECALL_BUDGET", "1000")))
+    parser.add_argument("--top-k", type=int, default=int(os.environ.get("GOMAA_RECALL_TOP_K", "6")))
+    parser.add_argument("--budget-chars", type=int, default=int(os.environ.get("GOMAA_RECALL_BUDGET", "1500")))
     parser.add_argument("--include-shared", action="store_true",
                         help="also search the shared fleet store (off by default: it outranks project notes)")
     parser.add_argument("--log", default=os.environ.get("GOMAA_RECALL_LOG", ""),
