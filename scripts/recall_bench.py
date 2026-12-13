@@ -41,8 +41,24 @@ AGENTS = {
 }
 
 
-def load_questions() -> list[str]:
-    data = json.loads(QUESTIONS_FILE.read_text(encoding="utf-8"))
+def resolve_questions_file(explicit: str = "") -> Path:
+    """The script is copied to the host on its own, so do not assume it sits in the repo."""
+    if explicit:
+        return Path(explicit)
+    candidates = [
+        QUESTIONS_FILE,                              # repo layout: <repo>/scripts/../tests/fixtures
+        Path.cwd() / "tests" / "fixtures" / "recall_questions.json",
+        Path.cwd() / "recall_questions.json",
+        Path("/tmp/recall_questions.json"),
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    raise SystemExit("cannot find recall_questions.json — pass --questions /path/to/recall_questions.json")
+
+
+def load_questions(path: Path) -> list[str]:
+    data = json.loads(path.read_text(encoding="utf-8"))
     questions = data["questions"] if isinstance(data, dict) else data
     if len(questions) < 5:
         raise SystemExit(f"need at least 5 frozen questions, found {len(questions)}")
@@ -81,9 +97,11 @@ def main() -> int:
     parser.add_argument("--stale-marker", default="",
                         help="substring of a note that must NOT appear (e.g. an old version)")
     parser.add_argument("--json-out", default="")
+    parser.add_argument("--questions", default="",
+                        help="path to recall_questions.json when the script runs outside the repo")
     args = parser.parse_args()
 
-    questions = load_questions()
+    questions = load_questions(resolve_questions_file(args.questions))
     budget = args.budget if args.budget is not None else 0
     before = {agent: access_sum(db) for agent, (_c, db) in AGENTS.items()}
     report = {"budget": budget or "(service default)", "top_k": args.top_k,
