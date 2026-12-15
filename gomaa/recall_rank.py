@@ -277,6 +277,28 @@ def _scoped_rows(db, query: str, query_embedding: List[float], wide: int,
         return []
 
 
+def recent_rows(store, limit: int = 3, status: str = "active") -> List[Dict[str, Any]]:
+    """The newest notes, for session-start assembly.
+
+    Read-only by contract: ``list_notes`` is a listing, not a search, so it neither caps at top_k nor
+    bumps ``access_count`` (search_* does both). A new session asks "what was I doing" without naming
+    a subject — measured, a vague first message retrieves the wrong notes, so the answer must come
+    from recency rather than from a query.
+    """
+    if store is None:
+        return []
+    try:
+        rows = store.list_notes(limit=max(1, limit), status=status)
+    except Exception:
+        return []
+    out: List[Dict[str, Any]] = []
+    for row in rows or []:
+        if row.get("superseded_by") or "probe" in _tags(row):
+            continue
+        out.append(row)
+    return out[:max(1, limit)]
+
+
 def format_block(rows: List[Dict[str, Any]], budget_chars: int = BUDGET_CHARS) -> Tuple[str, List[str]]:
     """Render the block and return the titles actually rendered (truncation drops a title)."""
     lines: List[str] = []
@@ -316,7 +338,7 @@ def block_with_header(rows: List[Dict[str, Any]], budget_chars: int = BUDGET_CHA
 
 
 __all__ = [
-    "hybrid", "format_block", "block_with_header", "is_perishable", "perishable_factor",
+    "hybrid", "format_block", "block_with_header", "recent_rows", "is_perishable", "perishable_factor",
     "CURRENT_STATE_BONUS", "CURRENT_STATE_MAX_AGE_DAYS", "PERISHABLE_FACTOR", "PERISHABLE_FLOOR",
     "RRF_K",
 ]

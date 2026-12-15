@@ -125,12 +125,32 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def do_GET(self):
-        if self.path.split("?")[0] in ("/health", "/healthz"):
+        path, _, query = self.path.partition("?")
+        params = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
+        if path in ("/health", "/healthz"):
             try:
                 n = MEM.db.count_notes() if hasattr(MEM.db, "count_notes") else -1
             except Exception:
                 n = -1
             self._send(200, {"ok": True, "notes": n, "agent": os.environ.get("MEMORY_AGENT_NAME")})
+        elif path == "/recent":
+            # Session-start assembly: the newest notes for this agent, regardless of the question.
+            # Read-only (list_notes, not search_*), so it neither caps at top_k nor bumps access_count.
+            t0 = time.perf_counter()
+            try:
+                limit = max(1, min(int(params.get("limit", 3)), 8))
+                budget = max(200, min(int(params.get("budget_chars", DEFAULT_BUDGET)), 4000))
+                client = str(params.get("client") or "unknown")[:24]
+                with LOCK:
+                    rows = recall_rank.recent_rows(MEM.db, limit=limit)
+                block, titles = recall_rank.format_block(rows, budget)
+                took = (time.perf_counter() - t0) * 1000.0
+                _log_query("(session start)", titles, took, len(block), client)
+                self._send(200, {"ok": True, "block": block, "titles": titles,
+                                 "count": len(rows), "took_ms": round(took, 1)})
+            except Exception as exc:
+                log.warning("recent failed: %s", exc)
+                self._send(200, {"ok": True, "block": "", "titles": [], "error": str(exc)[:200]})
         else:
             self._send(404, {"ok": False, "error": "not found"})
 

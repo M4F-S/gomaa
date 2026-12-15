@@ -43,6 +43,8 @@ MAX_BLOCK_CHARS = 1700
 #: How long prefetch waits for the background call that is already asking the same question.
 #: Waiting beats asking twice: at 700 chars a duplicate query cost 36 of 77 logged calls.
 INFLIGHT_WAIT_S = 2.0
+#: How many of the newest notes a fresh session opens with, independent of the first question.
+SESSION_START_NOTES = 3
 # Host-generated turn text: a process notice or a system note is not a question.
 HOST_TEXT_PREFIXES = ("[important:", "[system note:", "[system:")
 
@@ -153,6 +155,22 @@ class GomaaMemoryProvider(MemoryProvider):
             logger.debug("gomaa recall service call failed: %s", exc)
         return None
 
+    def _call_recent(self) -> Optional[Dict[str, Any]]:
+        """Newest notes for this agent — the session-start block, not a query result."""
+        import requests
+        try:
+            r = requests.get(
+                f"{self._url}/recent",
+                params={"limit": SESSION_START_NOTES, "budget_chars": self._budget,
+                        "client": f"provider:{self._agent_context}-start"},
+                timeout=LIVE_TIMEOUT,
+            )
+            if r.status_code == 200:
+                return r.json()
+        except Exception as exc:
+            logger.debug("gomaa session-start call failed: %s", exc)
+        return None
+
     def queue_prefetch(self, query: str, *, session_id: str = "") -> None:
         """Background query after the turn; `prefetch()` consumes it on the next one."""
         sid = session_id or self._session_id
@@ -211,13 +229,23 @@ class GomaaMemoryProvider(MemoryProvider):
                 return ""
             block, titles = res.get("block") or "", list(res.get("titles") or [])
             self._cache[sid] = {"query": query, "block": block, "titles": titles, "ts": time.time()}
-        if not block:
+        pairs = list(zip(block.split("\n"), titles))
+        if sid not in self._injected:
+            # First turn of a session: open with the newest notes regardless of how the user
+            # worded the question. Measured: a vague first message ("where did we leave off")
+            # retrieves unrelated old notes, so recency must not depend on the query.
+            rec = self._call_recent()
+            if rec and rec.get("block"):
+                rec_pairs = list(zip((rec.get("block") or "").split("\n"), rec.get("titles") or []))
+                have = {t for _line, t in pairs}
+                pairs = [p for p in rec_pairs if p[1] not in have] + pairs
+        if not pairs:
             return ""
 
         already = self._injected.setdefault(sid, set())
         rendered: List[str] = []
         used = 0
-        for line, title in zip(block.split("\n"), titles):
+        for line, title in pairs:
             if title in already:
                 continue               # already paid for in this session
             add = len(line) + (1 if rendered else 0)

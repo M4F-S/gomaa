@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.11] - 2026-12-15
+
+### Added
+- **Session-start assembly: a new session opens with the newest notes, whatever the first question says.** Measured before this change: "what is the state of the gomaa deployment" returned the right note first, but "what did we do today and where did we leave off" returned unrelated older notes — so whether a fresh session could resume depended on how the first message was worded. `recall_rank.recent_rows()` lists the agent's newest active notes (skipping `probe` and superseded rows), the recall service exposes them at `GET /recent?limit=3`, and the provider asks once per session and prepends them, deduped against the per-turn block and inside the same character budget.
+- Read-only by contract: the listing uses `list_notes`, not `search_*`, so it neither caps at `top_k` nor bumps `access_count` (verified: `SUM(access_count)` 26 before and after).
+
+### Tests
+- `tests/test_provider_single_call.py`: the first turn of a session carries the newest notes; later turns do not re-ask and do not repeat the title.
+- `tests/test_recall_service.py`: `recent_rows` lists rather than searches, drops `probe`/superseded rows, and survives a store with no `list_notes`.
+
+### Operational note
+- Pair this with a handoff note: nothing in Hermes writes memory at session end (the provider context is only `primary` / `cron` / `subagent`), so before a reset the agent should write one note titled `Handoff <date> <task>`; `GET /recent` is what guarantees a fresh session sees it.
+
 ## [4.0.10] - 2026-12-12
 
 ### Fixed

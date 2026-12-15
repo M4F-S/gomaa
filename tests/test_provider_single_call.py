@@ -97,6 +97,49 @@ def test_a_different_question_still_queries(provider_cls):
     assert len(provider.calls) == 2, provider.calls     # it must ask, not replay the first block
 
 
+class _SessionStartProvider:
+    """Counts both the per-turn call and the once-per-session newest-notes call."""
+
+    @staticmethod
+    def build(cls):
+        class Counting(cls):
+            def __init__(self):
+                super().__init__()
+                self.calls = []
+                self.recent_calls = 0
+
+            def _call(self, query, client=None, timeout=None):
+                self.calls.append(query)
+                time.sleep(0.02)
+                return {"block": "- query note", "titles": ["query note"]}
+
+            def _call_recent(self):
+                self.recent_calls += 1
+                return {"block": "- Handoff 2026-12-15 rollout", "titles": ["Handoff 2026-12-15 rollout"]}
+
+        return Counting()
+
+
+def test_first_turn_of_a_session_opens_with_the_newest_notes(provider_cls):
+    provider = _SessionStartProvider.build(provider_cls)
+    provider.initialize("s1", agent_context="primary")
+    first = "where did we leave off"
+    provider.queue_prefetch(first)
+    block = provider.prefetch(first)
+    assert "Handoff 2026-12-15 rollout" in block
+    assert provider.recent_calls == 1
+
+
+def test_later_turns_do_not_re_ask_for_the_newest_notes(provider_cls):
+    provider = _SessionStartProvider.build(provider_cls)
+    provider.initialize("s1", agent_context="primary")
+    provider.queue_prefetch("what is the state of the gomaa deployment")
+    provider.prefetch("what is the state of the gomaa deployment")
+    second = provider.prefetch("which certificates expire next quarter in the erp stack")
+    assert provider.recent_calls == 1                      # asked once, at session start
+    assert "Handoff 2026-12-15 rollout" not in second      # and never paid for twice
+
+
 def test_constants_fit_three_notes():
     module = _load_provider_module()
     assert module.BUDGET_CHARS >= 1500

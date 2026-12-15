@@ -244,6 +244,36 @@ def test_fresh_current_state_note_keeps_its_bonus():
     assert rows[0]["title"] == "Fleet state 2026-12-12"
 
 
+# -- session-start listing ----------------------------------------------------
+
+def test_recent_rows_lists_newest_without_searching():
+    from gomaa import recall_rank
+
+    class _Store:
+        def __init__(self, rows):
+            self.rows, self.calls = rows, []
+
+        def list_notes(self, limit=None, status=None):
+            self.calls.append((limit, status))
+            return list(self.rows)
+
+    store = _Store([_row("Newest work"),
+                    dict(_row("Round-trip probe 9f2c"), tags=["probe"]),
+                    dict(_row("Superseded fact"), superseded_by="newer")])
+    rows = recall_rank.recent_rows(store, limit=3)
+    assert [r["title"] for r in rows] == ["Newest work"]
+    assert store.calls == [(3, "active")]      # a listing, never search_* (which bumps access_count)
+
+
+def test_recent_rows_survives_a_store_without_list_notes():
+    from gomaa import recall_rank
+
+    class _OldStore:
+        pass
+
+    assert recall_rank.recent_rows(_OldStore(), limit=2) == []
+
+
 # -- the per-turn budget must fit three real notes ----------------------------
 
 def test_three_realistic_notes_fit_a_1500_char_budget():
