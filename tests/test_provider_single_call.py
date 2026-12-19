@@ -140,6 +140,20 @@ def test_later_turns_do_not_re_ask_for_the_newest_notes(provider_cls):
     assert "Handoff 2026-12-15 rollout" not in second      # and never paid for twice
 
 
+def test_queue_prefetch_skips_when_the_same_question_is_already_cached(provider_cls):
+    """Hermes calls queue_prefetch after every turn with the same user text; asking again is waste."""
+    provider = _CountingProvider.build(provider_cls)
+    provider.initialize("s1", agent_context="primary")
+    q = "what is the standing goal for the client work"
+    provider.queue_prefetch(q)
+    provider.prefetch(q)                       # first turn: one call, cache now warm
+    after_first_turn = len(provider.calls)
+    provider.queue_prefetch(q)                 # same text again, as the host does after the turn
+    time.sleep(0.3)
+    assert len(provider.calls) == after_first_turn
+    assert provider._cache["s1"]["query"] == q
+
+
 def test_constants_fit_three_notes():
     module = _load_provider_module()
     assert module.BUDGET_CHARS >= 1500

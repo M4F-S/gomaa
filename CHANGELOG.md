@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.12] - 2026-12-19
+
+### Fixed
+- **The per-turn recall was asked twice for the same question.** The host calls `queue_prefetch()` after every turn with the same user text, and that background path always queried — even when the answer already sat in the cache from the turn's own `prefetch()`. Measured on Candy 2026-12-18: three turns, each logged twice (e.g. `21:57:53` and `22:06:33` for one query), which the injection audit reported as "same note injected 6 times in 24h". `queue_prefetch()` now returns without a call when the cached entry is for that exact query and still inside `CACHE_TTL_S`.
+- **A slow recall answer was silently dropped.** The blocking `LIVE_TIMEOUT` read timeout was 2.5 s while the service occasionally needs ~2.9 s (cold embedder), so the turn lost its memory with no error. `LIVE_TIMEOUT` is now 3.5 s, the session-start call got its own shorter `SESSION_START_TIMEOUT` (2.0 s) and `INFLIGHT_WAIT_S` is 1.0 s, keeping the worst-case first turn at ~6.5 s against the host's 8 s prefetch budget.
+
+### Tests
+- `tests/test_provider_single_call.py`: `test_queue_prefetch_skips_when_the_same_question_is_already_cached` (control run against 4.0.11 fails; passes with the change).
+
 ## [4.0.11] - 2026-12-15
 
 ### Added

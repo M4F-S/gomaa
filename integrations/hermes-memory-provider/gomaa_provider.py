@@ -37,12 +37,14 @@ DEFAULT_URL = "http://127.0.0.1:8790"
 TOP_K = 5
 BUDGET_CHARS = 1500
 CACHE_TTL_S = 900.0
-LIVE_TIMEOUT = (0.3, 2.5)    # blocking prefetch: the turn waits
+LIVE_TIMEOUT = (0.3, 3.5)    # blocking prefetch: the turn waits (a 2.9s answer must still land)
 BACKGROUND_TIMEOUT = (0.3, 5.0)   # queue_prefetch: nobody is waiting
+#: Session-start block: short, because it runs on top of the per-turn call on the first turn.
+SESSION_START_TIMEOUT = (0.3, 2.0)
 MAX_BLOCK_CHARS = 1700
 #: How long prefetch waits for the background call that is already asking the same question.
 #: Waiting beats asking twice: at 700 chars a duplicate query cost 36 of 77 logged calls.
-INFLIGHT_WAIT_S = 2.0
+INFLIGHT_WAIT_S = 1.0
 #: How many of the newest notes a fresh session opens with, independent of the first question.
 SESSION_START_NOTES = 3
 # Host-generated turn text: a process notice or a system note is not a question.
@@ -163,7 +165,7 @@ class GomaaMemoryProvider(MemoryProvider):
                 f"{self._url}/recent",
                 params={"limit": SESSION_START_NOTES, "budget_chars": self._budget,
                         "client": f"provider:{self._agent_context}-start"},
-                timeout=LIVE_TIMEOUT,
+                timeout=SESSION_START_TIMEOUT,
             )
             if r.status_code == 200:
                 return r.json()
@@ -175,6 +177,13 @@ class GomaaMemoryProvider(MemoryProvider):
         """Background query after the turn; `prefetch()` consumes it on the next one."""
         sid = session_id or self._session_id
         if self._skip(query):
+            return
+        cached = self._cache.get(sid)
+        if (cached and cached.get("block") and cached.get("query") == query
+                and (time.time() - cached["ts"]) < CACHE_TTL_S):
+            # Hermes calls this after EVERY turn with the same user text. Without this check the
+            # answer already in hand is fetched again — that doubled the logged calls and made the
+            # injection audit report one note as "injected 6 times in 24h" (measured 2026-12-18).
             return
         provider = self
         done = threading.Event()
